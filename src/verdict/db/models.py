@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, CheckConstraint, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -69,3 +69,28 @@ class Finding(Base):
     external_id: Mapped[str] = mapped_column(String(64))
     kind: Mapped[str] = mapped_column(String(16))
     value: Mapped[dict] = mapped_column(JSON)
+
+
+class ReportProposal(Base):
+    """Одно проверенное предложение на одну завершённую попытку."""
+    __tablename__ = "report_proposals"
+    __table_args__ = (UniqueConstraint("report_id", name="uq_report_proposal_report"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    report_id: Mapped[str] = mapped_column(ForeignKey("reports.id"), nullable=False)
+    advice: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ProposalDecision(Base):
+    """Первое решение окончательно; первичный ключ защищает от гонок."""
+    __tablename__ = "proposal_decisions"
+    __table_args__ = (
+        CheckConstraint("choice IN ('accept', 'reject')", name="ck_proposal_decision_choice"),
+        CheckConstraint("length(trim(comment)) > 0", name="ck_proposal_decision_comment"),
+    )
+
+    proposal_id: Mapped[str] = mapped_column(ForeignKey("report_proposals.id"), primary_key=True)
+    choice: Mapped[str] = mapped_column(String(6), nullable=False)
+    comment: Mapped[str] = mapped_column(Text, nullable=False)
+    decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

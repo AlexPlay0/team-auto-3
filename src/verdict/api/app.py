@@ -16,6 +16,8 @@ from fastapi import BackgroundTasks, Depends, FastAPI, Header, Query, Request, R
 from pydantic import BaseModel
 from fastapi.responses import JSONResponse
 
+from ..advice import AdviceTool, MockAdviceTool
+from .advice import register_advice_routes
 from ..analyzers.sentiment import SentimentAnalyzer
 from ..analyzers.suspicion import SuspicionAnalyzer
 from ..db.repo import SqlStore, body_hash
@@ -88,7 +90,9 @@ def serialize(job: Job) -> ReportOut:
 
 
 def create_app(store_factory: StoreFactory, dispatcher: Dispatcher | None = None,
-               source: ReviewsSource | None = None) -> FastAPI:
+               source: ReviewsSource | None = None, *,
+               advice_tool: AdviceTool | None = None,
+               advice_timeout: float = 1.0) -> FastAPI:
     # префикс /api/v1 добавляется на прокси или через root_path при деплое
     app = FastAPI(title="Вердикт, сервис разбора отзывов")
     install_error_handlers(app)
@@ -217,6 +221,9 @@ def create_app(store_factory: StoreFactory, dispatcher: Dispatcher | None = None
             for row in store.find_organizations(name, city, limit)
         ]
 
+    register_advice_routes(app, get_store,
+                           advice_tool if advice_tool is not None else MockAdviceTool(),
+                           advice_timeout)
     return app
 
 

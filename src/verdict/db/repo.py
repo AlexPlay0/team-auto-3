@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 import hashlib
+import uuid
+from datetime import datetime, timezone
 
 from sqlalchemy import create_engine, func, select, text
 from sqlalchemy.exc import IntegrityError
@@ -15,7 +17,8 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from ..errors import DomainError
 from ..job import Job, JobStatus, Transition
-from .models import Base, IdempotencyKey, Organization, Report, ReportTransition
+from .models import (Base, IdempotencyKey, Organization, ProposalDecision, Report,
+                     ReportProposal, ReportTransition)
 
 ACTIVE_STATUSES = ("created", "collecting", "analyzing")
 
@@ -67,6 +70,8 @@ class SqlStore:
         with self._session.begin():
             self._session.execute(text("SELECT 1"))
             self._session.execute(select(Report.id).limit(1))
+            self._session.execute(select(ReportProposal.id).limit(1))
+            self._session.execute(select(ProposalDecision.proposal_id).limit(1))
 
     def save(self, job: Job, expected_status: JobStatus | None = None) -> None:
         try:
@@ -175,3 +180,77 @@ class SqlStore:
     def organization_exists(self, organization_id: str) -> bool:
         with self._session.begin():
             return self._session.get(Organization, organization_id) is not None
+
+
+    @staticmethod
+    def _utc(value: datetime) -> datetime:
+        # SQLite хранит naive datetime, записанное нами как UTC.
+        return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+    def _proposal_snapshot(self, row: ReportProposal) -> dict:
+        decision = self._session.get(ProposalDecision, row.id)
+        return {
+            "id": row.id,
+            "report_id": row.report_id,
+            **row.advice,
+            "created_at": self._utc(row.created_at),
+            "status": {"accept": "accepted", "reject": "rejected"}[decision.choice] if decision else "pending",
+            "decision": {
+                "choice": decision.choice,
+                "comment": decision.comment,
+                "decided_at": self._utc(decision.decided_at),
+            } if decision else None,
+        }
+
+    def _proposal_for(self, report_id: str) -> ReportProposal | None:
+        return self._session.scalar(
+            select(ReportProposal).where(ReportProposal.report_id == report_id)
+        )
+
+    def get_proposal(self, report_id: str) -> dict | None:
+        with self._session.begin():
+            row = self._proposal_for(report_id)
+            return self._proposal_snapshot(row) if row is not None else None
+
+    def save_proposal(self, report_id: str, advice: dict) -> dict:
+        # Вставка без предварительного чтения в этой транзакции.
+        # UNIQUE report_id определяет победителя и в SQLite, и в PostgreSQL.
+        try:
+            with self._session.begin():
+                row = ReportProposal(id=uuid.uuid4().hex, report_id=report_id, advice=advice)
+                self._session.add(row)
+                self._session.flush()
+                return self._proposal_snapshot(row)
+        except IntegrityError:
+            self._session.rollback()
+            saved = self.get_proposal(report_id)
+            if saved is not None:
+                return saved
+            raise
+
+    def decide_proposal(self, report_id: str, proposal_id: str, choice: str, comment: str) -> dict:
+        # Проверяем принадлежность до записи; в проекте предложения не удаляются.
+        with self._session.begin():
+            row = self._session.get(ReportProposal, proposal_id)
+            if row is None or row.report_id != report_id:
+                raise DomainError("предложение не найдено", code="proposal_not_found")
+        try:
+            with self._session.begin():
+                self._session.add(ProposalDecision(
+                    proposal_id=proposal_id, choice=choice, comment=comment
+                ))
+                self._session.flush()
+                row = self._session.get(ReportProposal, proposal_id)
+                return self._proposal_snapshot(row)
+        except IntegrityError:
+            self._session.rollback()
+            with self._session.begin():
+                row = self._session.get(ReportProposal, proposal_id)
+                if row is None or row.report_id != report_id:
+                    raise DomainError("предложение не найдено", code="proposal_not_found") from None
+                saved = self._session.get(ProposalDecision, proposal_id)
+                if saved is None:
+                    raise
+                if saved.choice != choice or saved.comment != comment:
+                    raise DomainError("решение уже записано", code="decision_conflict") from None
+                return self._proposal_snapshot(row)

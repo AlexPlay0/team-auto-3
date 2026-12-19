@@ -23,6 +23,8 @@ EXPECTED_PATHS = {
     "organizations",
     "health/live",
     "health/ready",
+    "reports/{report_id}/advice",
+    "reports/{report_id}/advice/{proposal_id}/decision",
 }
 
 

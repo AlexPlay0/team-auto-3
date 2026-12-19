@@ -24,6 +24,12 @@ STATUS_BY_CODE = {
     "too_few_reviews": 409,
     "source_unavailable": 503,
     "internal_error": 500,
+    "report_not_finished": 409,
+    "proposal_not_found": 404,
+    "decision_conflict": 409,
+    "invalid_advice": 502,
+    "advice_timeout": 503,
+    "advice_unavailable": 503,
 }
 
 INTERNAL_ONLY = {"analyzer_crashed"}  # наружу не отдаём ни имя, ни текст

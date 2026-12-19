@@ -148,6 +148,75 @@ paths:
         "404": { $ref: "#/components/responses/ReportNotFound" }
         "409": { $ref: "#/components/responses/InvalidTransition" }
 
+  /reports/{report_id}/advice:
+    parameters:
+      - $ref: "#/components/parameters/ReportId"
+    get:
+      summary: Прочитать сохранённое предложение и решение
+      responses:
+        "200":
+          description: Предложение либо null; Tool не вызывается.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdviceOut" }
+        "404": { $ref: "#/components/responses/ReportNotFound" }
+    post:
+      summary: Запросить совет для завершённого отчёта
+      description: Возвращает существующее предложение либо сохраняет проверенный ответ Tool.
+      responses:
+        "200":
+          description: Одно сохранённое предложение; Job не изменяется.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdviceOut" }
+        "404": { $ref: "#/components/responses/ReportNotFound" }
+        "409":
+          description: report_not_finished — отчёт ещё выполняется.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "502":
+          description: invalid_advice — ответ Tool отклонён.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503":
+          description: advice_timeout или advice_unavailable — анализ можно повторить.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /reports/{report_id}/advice/{proposal_id}/decision:
+    post:
+      summary: Сохранить окончательное решение оператора
+      parameters:
+        - $ref: "#/components/parameters/ReportId"
+        - name: proposal_id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^[0-9a-f]{32}$" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DecisionIn" }
+      responses:
+        "200":
+          description: Первое решение или точный повтор с первоначальным временем.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdviceOut" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404":
+          description: report_not_found или proposal_not_found.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: decision_conflict — решение уже окончательное.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
 components:
   parameters:
     NameQuery:
@@ -249,6 +318,13 @@ components:
             - source_unavailable
             - too_few_reviews
             - internal_error
+            - concurrent_update
+            - report_not_finished
+            - proposal_not_found
+            - decision_conflict
+            - invalid_advice
+            - advice_timeout
+            - advice_unavailable
         message: { type: string }
         details: { type: object, additionalProperties: true }
 
@@ -302,3 +378,55 @@ components:
           type: string
           enum: [improving, stable, worsening, unknown]
           description: unknown - слишком мало отзывов за период для вывода.
+
+    AdviceOut:
+      type: object
+      required: [proposal]
+      properties:
+        proposal:
+          anyOf:
+            - $ref: "#/components/schemas/Proposal"
+            - type: "null"
+    Proposal:
+      type: object
+      required: [id, report_id, action, reason, evidence, confidence, created_at, status, decision]
+      properties:
+        id: { type: string }
+        report_id: { type: string }
+        action:
+          type: string
+          enum: [review_verdict, review_incomplete_data, check_source_manually, manual_review]
+        reason: { type: string, minLength: 1, maxLength: 500 }
+        evidence:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            required: [field, value]
+            properties:
+              field:
+                type: string
+                enum: [status, reason_code, rating_total, negative_share, suspicious_count, missing_share]
+              value: { type: [string, number, "null"] }
+        confidence: { type: number, minimum: 0, maximum: 1 }
+        created_at: { type: string, format: date-time }
+        status: { type: string, enum: [pending, accepted, rejected] }
+        decision:
+          anyOf:
+            - $ref: "#/components/schemas/DecisionOut"
+            - type: "null"
+    DecisionIn:
+      type: object
+      additionalProperties: false
+      required: [choice, comment]
+      properties:
+        choice: { type: string, enum: [accept, reject] }
+        comment: { type: string, minLength: 1, maxLength: 2000, pattern: "\\S" }
+    DecisionOut:
+      type: object
+      required: [choice, comment, decided_at]
+      properties:
+        choice: { type: string, enum: [accept, reject] }
+        comment: { type: string }
+        decided_at: { type: string, format: date-time }
