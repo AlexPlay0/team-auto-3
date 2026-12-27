@@ -1,0 +1,22 @@
+name: P8 tests
+
+on:
+  push:
+    branches: [ "feature/p8-tests" ]
+  pull_request:
+    branches: [ "feature/p8-advice", "main" ]
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e . --group dev
+      - name: Run P8 tests
+        run: python -m pytest tests/test_p8_advice.py -v
